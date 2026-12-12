@@ -60,6 +60,7 @@ Também entraram: analista responsável (Equipe e Projeto) e previsão de entreg
 - **Busca com IA:** continua desligada e é a última etapa (seção acima).
 - **Repositório público:** ele contém arquivos do Painel de Implantação (referência) e a documentação. Decidir se esses arquivos saem do repositório ou se o repositório vira privado antes de guardar qualquer coisa de negócio aqui.
 - Ideia separada, sem escopo: integração com Instagram.
+- **Pendências registradas (2026-12-12), pedido do Edimilson:** (1) **mensagem pelo Task Full das pendências dos produtos, separadamente** (uma mensagem por produto, usando o WhatsApp/Telegram que já existem; Full Commerce fornece as pendências; falta definir quais contam e para quem vai); (2) **agendamento de publicações no Instagram** no Task Full e no Full Commerce (a API não agenda sozinha: fila com data e hora, no molde do WhatsApp programado); (3) **gerenciamento do Instagram** (publicar, comentários, mensagens, números) no Task Full e no Full Commerce, pela API da Meta; primeiro cliente Studio Óptico Eucênia, aguardando o aplicativo da Meta (segredo só nos Secrets do Supabase). Detalhes no `DOCUMENTACAO.md` do `full_commerce`.
 
 ## Dicas de teste
 
