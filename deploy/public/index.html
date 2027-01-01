@@ -3419,7 +3419,10 @@ async function renderUsoClaude() {
     const usd = v => 'US$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const mensal = sd && sd.mensalidade_brl != null ? Number(sd.mensalidade_brl) : null;
     const parteIp = total && mensal != null ? Math.round(mensal * ip.t / total * 100) / 100 : null;
-    const valor = v => v == null ? 'R$ —' : brl(v);
+    // O valor em reais só aparece quando os dois lados têm conversa medida: com um lado só, ele ficaria com a mensalidade inteira.
+    const doisLados = ip.n > 0 && pe.n > 0 && parteIp != null;
+    const subLado = (l, v) => !l.n ? 'nenhuma conversa medida neste mês'
+      : plural(l.n) + (doisLados ? ' · ' + l.pct + '% do uso medido · parte da mensalidade: ' + brl(v) : '');
     const passou = d => !!d && new Date(d) <= h;
     // Saldo da API: último valor lido menos o que o assessor gastou depois dessa leitura.
     const gastoApi = sd && sd.api_em ? (apiRes.data || []).filter(r => new Date(r.created_at) > new Date(sd.api_em))
@@ -3446,14 +3449,14 @@ async function renderUsoClaude() {
       <div class="pizza-explicacao" style="margin:6px 0 14px;">${leituras.join(' · ')}.</div>`;
     box.innerHTML = saldos + `
       <div class="ind-cards">
-        ${card(valor(parteIp), 'Intelipulse', formatarTokensClaude(ip.t) + ' tokens · ' + plural(ip.n), '#3B82F6')}
-        ${card(valor(parteIp == null ? null : mensal - parteIp), 'Pessoal', formatarTokensClaude(pe.t) + ' tokens · ' + plural(pe.n), '#14B8A6')}
-        ${card(formatarTokensClaude(total), 'Tokens no mês', plural(doMes.length))}
+        ${card(formatarTokensClaude(ip.t), 'Tokens usados · Intelipulse', subLado(ip, parteIp), '#3B82F6')}
+        ${card(formatarTokensClaude(pe.t), 'Tokens usados · Pessoal', subLado(pe, mensal - parteIp), '#14B8A6')}
+        ${card(formatarTokensClaude(total), 'Total medido no mês', plural(doMes.length))}
       </div>
       <div style="margin-top:12px;height:10px;border-radius:6px;background:var(--border-light);overflow:hidden;display:flex;">
         <div style="height:100%;width:${ip.pct}%;background:#3B82F6;"></div><div style="height:100%;width:${total ? pe.pct : 0}%;background:#14B8A6;"></div>
       </div>
-      <div class="pizza-explicacao" style="margin-top:6px;">🟦 Intelipulse ${ip.pct}% · 🟩 Pessoal ${pe.pct}% · a mensalidade é dividida pelos tokens das conversas medidas; as não medidas ficam de fora.</div>
+      <div class="pizza-explicacao" style="margin-top:6px;">${doisLados ? `Divisão das conversas medidas: 🟦 Intelipulse ${ip.pct}% · 🟩 Pessoal ${pe.pct}%.` : 'Meça conversas da Intelipulse e pessoais para ver a divisão.'} Só entram as conversas medidas no mês; isto não é o limite do plano.</div>
       ${doMes.slice(0, 5).map(c => `<div style="display:flex;gap:12px;justify-content:space-between;padding:8px 0;border-top:1px solid var(--border-light);font-size:13px;">
         <span>${escapeHtml(c.conversa)} <span style="color:var(--gray-text);">· ${c.tipo === 'intelipulse' ? 'Intelipulse' : 'Pessoal'} · ${String(c.data).split('-').reverse().slice(0, 2).join('/')}</span></span>
         <b style="white-space:nowrap;">${formatarTokensClaude(Number(c.tokens_total || 0))}</b></div>`).join('')}`;
