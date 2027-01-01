@@ -1849,3 +1849,58 @@ grant execute on function public.recibo_gerar_link(uuid) to authenticated;
 grant execute on function public.recibo_link_dados(text), public.recibo_link_assinar(text, text), public.recibo_verificar(text) to anon, authenticated;
 
 -- Full Control (2026-11-02): schema `casa`, funções `casa_*` e recurso `full_control`: ver full-control/sql/001-tabelas.sql, 002-funcoes.sql e 003-recurso.sql (a carga inicial da casa não fica no repositório).
+
+-- Meu uso do Claude (2026-12-30 e 2027-01-01): bloco em Indicadores do perfil Pessoal. Leitura só do dono; escrita só pelo servidor.
+create table if not exists public.claude_uso (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  workspace_id uuid not null references public.workspaces(id) on delete cascade,
+  conversa_ref text not null,
+  conversa text not null,
+  tipo text not null check (tipo in ('intelipulse','pessoal')),
+  data date not null default ((now() at time zone 'America/Sao_Paulo')::date),
+  tokens_entrada bigint not null default 0 check (tokens_entrada >= 0),
+  tokens_cache_gravado bigint not null default 0 check (tokens_cache_gravado >= 0),
+  tokens_cache_lido bigint not null default 0 check (tokens_cache_lido >= 0),
+  tokens_saida bigint not null default 0 check (tokens_saida >= 0),
+  tokens_total bigint generated always as (tokens_entrada + tokens_cache_gravado + tokens_cache_lido + tokens_saida) stored,
+  medido_em timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  unique (user_id, conversa_ref)
+);
+create index if not exists claude_uso_user_data_idx on public.claude_uso (user_id, data desc);
+create index if not exists claude_uso_workspace_idx on public.claude_uso (workspace_id);
+alter table public.claude_uso enable row level security;
+drop policy if exists claude_uso_select on public.claude_uso;
+create policy claude_uso_select on public.claude_uso for select to authenticated using (user_id = (select auth.uid()));
+revoke all on public.claude_uso from anon, authenticated;
+grant select on public.claude_uso to authenticated;
+
+create table if not exists public.claude_saldo (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  workspace_id uuid not null references public.workspaces(id) on delete cascade,
+  repositorio text,
+  plano text,
+  mensalidade_brl numeric(10,2) check (mensalidade_brl >= 0),
+  renova_dia smallint check (renova_dia between 1 and 31),
+  sessao_pct numeric(5,1) check (sessao_pct >= 0),
+  sessao_reinicia timestamptz,
+  semana_pct numeric(5,1) check (semana_pct >= 0),
+  semana_reinicia timestamptz,
+  uso_em timestamptz,
+  creditos_total_usd numeric(10,2),
+  creditos_gasto_usd numeric(10,2),
+  creditos_em timestamptz,
+  api_total_usd numeric(10,2),
+  api_saldo_usd numeric(10,2),
+  api_em timestamptz,
+  created_at timestamptz not null default now(),
+  unique (user_id, workspace_id)
+);
+create index if not exists claude_saldo_workspace_idx on public.claude_saldo (workspace_id);
+alter table public.claude_saldo enable row level security;
+drop policy if exists claude_saldo_select on public.claude_saldo;
+create policy claude_saldo_select on public.claude_saldo for select to authenticated using (user_id = (select auth.uid()));
+revoke all on public.claude_saldo from anon, authenticated;
+grant select on public.claude_saldo to authenticated;

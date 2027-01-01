@@ -1579,6 +1579,11 @@
             <div class="pizza-explicacao">Quanto o assessor gastou com a IA neste mês e quanto ainda resta do limite. Só aparece no perfil Pessoal.</div>
             <div id="ind-assessor"></div>
           </div>
+          <div class="ind-bloco" id="ind-claude-wrap" style="--ind-cor:#3B82F6;display:none;">
+            <div class="ind-bloco-titulo">💬 Meu uso do Claude</div>
+            <div class="pizza-explicacao">Quanto você paga, quanto já usou e como o uso do mês se divide entre Intelipulse e Pessoal.</div>
+            <div id="ind-claude"></div>
+          </div>
           <div class="ind-bloco" id="ind-backlog-wrap" style="--ind-cor:#14B8A6;">
             <div class="ind-bloco-titulo">📦 Backlog de atividades</div>
             <div class="pizza-explicacao">O que está em aberto agora e há quanto tempo. Troque a aba para ver por outro ângulo. Idade conta a partir da criação da atividade.</div>
@@ -3295,6 +3300,7 @@ function renderIndicadores() {
     })));
   }
   renderUsoAssessor();
+  renderUsoClaude();
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -3366,6 +3372,93 @@ async function renderUsoAssessor() {
   } catch (e) {
     wrap.style.display = 'none';
     console.warn('Uso do assessor indisponível:', e);
+  }
+}
+function formatarTokensClaude(n) {
+  if (n >= 1e6) return (n / 1e6).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' mi';
+  if (n >= 1e4) return (n / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil';
+  return n.toLocaleString('pt-BR');
+}
+async function renderUsoClaude() {
+  const wrap = document.getElementById('ind-claude-wrap');
+  const box = document.getElementById('ind-claude');
+  if (!wrap || !box) return;
+  if (!souSolo() || !sb || !currentUser || !activeWorkspace) { wrap.style.display = 'none'; return; }
+  try {
+    const wsId = activeWorkspace.id;
+    const [usoRes, saldoRes, apiRes] = await Promise.all([
+      sb.from('claude_uso').select('conversa, tipo, data, tokens_total')
+        .eq('user_id', currentUser.id).eq('workspace_id', wsId).order('data', { ascending: false }),
+      sb.from('claude_saldo').select('*')
+        .eq('user_id', currentUser.id).eq('workspace_id', wsId).limit(1),
+      sb.from('assessor_uso').select('custo_estimado_usd, created_at').eq('user_id', currentUser.id)
+        .order('created_at', { ascending: false }).limit(1000),
+    ]);
+    const error = usoRes.error || saldoRes.error;
+    const data = usoRes.data || [];
+    const sd = (saldoRes.data || [])[0] || null;
+    if (!activeWorkspace || activeWorkspace.id !== wsId) return;
+    if (error) throw error;
+    if (!data.length && !sd) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    const h = new Date();
+    const mes = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0');
+    const doMes = data.filter(c => String(c.data).startsWith(mes));
+    const soma = lista => lista.reduce((s, c) => s + Number(c.tokens_total || 0), 0);
+    const total = soma(doMes);
+    const plural = n => n + (n === 1 ? ' conversa medida' : ' conversas medidas');
+    const lado = tipo => {
+      const l = doMes.filter(c => c.tipo === tipo), t = soma(l);
+      return { n: l.length, t, pct: total ? Math.round(t / total * 100) : 0 };
+    };
+    const ip = lado('intelipulse');
+    const pe = lado('pessoal');
+    if (total) pe.pct = 100 - ip.pct;
+    const brl = v => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const usd = v => 'US$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const mensal = sd && sd.mensalidade_brl != null ? Number(sd.mensalidade_brl) : null;
+    const parteIp = total && mensal != null ? Math.round(mensal * ip.t / total * 100) / 100 : null;
+    const valor = v => v == null ? 'R$ —' : brl(v);
+    const passou = d => !!d && new Date(d) <= h;
+    // Saldo da API: último valor lido menos o que o assessor gastou depois dessa leitura.
+    const gastoApi = sd && sd.api_em ? (apiRes.data || []).filter(r => new Date(r.created_at) > new Date(sd.api_em))
+      .reduce((s, r) => s + Number(r.custo_estimado_usd || 0), 0) : 0;
+    const apiSaldo = sd && sd.api_saldo_usd != null ? Math.max(0, Number(sd.api_saldo_usd) - gastoApi) : null;
+    const semanaVirou = sd && passou(sd.semana_reinicia);
+    const pctTxt = v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
+    const subSemana = !sd ? '' : semanaVirou ? 'a semana reiniciou; aguardando a leitura do robô'
+      : pctTxt(sd.semana_pct) + ' já usado' + (sd.semana_reinicia ? ' · reinicia ' + formatDataHora(sd.semana_reinicia) : '');
+    const leituras = !sd ? [] : [
+      sd.uso_em && 'Limite lido pelo robô em ' + formatDataHora(sd.uso_em)
+        + (sd.sessao_pct != null && !passou(sd.sessao_reinicia) ? ' (sessão atual: ' + pctTxt(sd.sessao_pct) + ')' : ''),
+      sd.creditos_em && 'créditos informados em ' + formatDataHora(sd.creditos_em),
+      sd.api_em && 'saldo da API lido em ' + formatDataHora(sd.api_em) + ', menos o gasto do assessor desde então',
+    ].filter(Boolean);
+    const card = (num, lbl, sub, cor) => `<div class="ind-card"${cor ? ` style="border-color:${cor};"` : ''}><div class="num">${num}</div><div class="lbl">${lbl}</div><div class="sub">${sub}</div></div>`;
+    const saldos = !sd ? '' : `
+      <div class="ind-cards">
+        ${mensal != null ? card(brl(mensal), 'Mensalidade' + (sd.plano ? ' · plano ' + escapeHtml(sd.plano) : ''), sd.renova_dia ? 'renova todo dia ' + sd.renova_dia : '') : ''}
+        ${sd.semana_pct != null ? card(semanaVirou ? '—' : pctTxt(Math.max(0, 100 - Number(sd.semana_pct))), 'Ainda resta na semana', subSemana) : ''}
+        ${sd.creditos_total_usd != null ? card(usd(sd.creditos_total_usd - sd.creditos_gasto_usd), 'Créditos que restam', usd(sd.creditos_gasto_usd) + ' usados de ' + usd(sd.creditos_total_usd)) : ''}
+        ${apiSaldo != null ? card(usd(apiSaldo), 'Saldo da API', sd.api_total_usd != null ? usd(sd.api_total_usd - apiSaldo) + ' usados de ' + usd(sd.api_total_usd) : 'usado pelos seus sistemas') : ''}
+      </div>
+      <div class="pizza-explicacao" style="margin:6px 0 14px;">${leituras.join(' · ')}.</div>`;
+    box.innerHTML = saldos + `
+      <div class="ind-cards">
+        ${card(valor(parteIp), 'Intelipulse', formatarTokensClaude(ip.t) + ' tokens · ' + plural(ip.n), '#3B82F6')}
+        ${card(valor(parteIp == null ? null : mensal - parteIp), 'Pessoal', formatarTokensClaude(pe.t) + ' tokens · ' + plural(pe.n), '#14B8A6')}
+        ${card(formatarTokensClaude(total), 'Tokens no mês', plural(doMes.length))}
+      </div>
+      <div style="margin-top:12px;height:10px;border-radius:6px;background:var(--border-light);overflow:hidden;display:flex;">
+        <div style="height:100%;width:${ip.pct}%;background:#3B82F6;"></div><div style="height:100%;width:${total ? pe.pct : 0}%;background:#14B8A6;"></div>
+      </div>
+      <div class="pizza-explicacao" style="margin-top:6px;">🟦 Intelipulse ${ip.pct}% · 🟩 Pessoal ${pe.pct}% · a mensalidade é dividida pelos tokens das conversas medidas; as não medidas ficam de fora.</div>
+      ${doMes.slice(0, 5).map(c => `<div style="display:flex;gap:12px;justify-content:space-between;padding:8px 0;border-top:1px solid var(--border-light);font-size:13px;">
+        <span>${escapeHtml(c.conversa)} <span style="color:var(--gray-text);">· ${c.tipo === 'intelipulse' ? 'Intelipulse' : 'Pessoal'} · ${String(c.data).split('-').reverse().slice(0, 2).join('/')}</span></span>
+        <b style="white-space:nowrap;">${formatarTokensClaude(Number(c.tokens_total || 0))}</b></div>`).join('')}`;
+  } catch (e) {
+    wrap.style.display = 'none';
+    console.warn('Uso do Claude indisponível:', e);
   }
 }
 const AVISO_RECURSO_PAGO = '<p class="config-hint">🔒 <b>Recurso pago, em fase de testes.</b> Ainda não está liberado para a sua conta. Peça a liberação ao administrador do Taskfull.</p>';
