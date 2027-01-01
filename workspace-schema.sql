@@ -1904,3 +1904,32 @@ drop policy if exists claude_saldo_select on public.claude_saldo;
 create policy claude_saldo_select on public.claude_saldo for select to authenticated using (user_id = (select auth.uid()));
 revoke all on public.claude_saldo from anon, authenticated;
 grant select on public.claude_saldo to authenticated;
+
+-- Histórico semanal do uso do Claude (2027-01-01)
+alter table public.claude_saldo add column if not exists tokens_por_pct numeric(14,0) check (tokens_por_pct > 0);
+create table if not exists public.claude_semanas (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  workspace_id uuid not null references public.workspaces(id) on delete cascade,
+  semana_fim timestamptz not null,
+  semana_pct numeric(5,1) not null check (semana_pct >= 0),
+  lido_em timestamptz not null default now(),
+  primary key (user_id, workspace_id, semana_fim)
+);
+create index if not exists claude_semanas_workspace_idx on public.claude_semanas (workspace_id);
+alter table public.claude_semanas enable row level security;
+drop policy if exists claude_semanas_select on public.claude_semanas;
+create policy claude_semanas_select on public.claude_semanas for select to authenticated using (user_id = (select auth.uid()));
+revoke all on public.claude_semanas from anon, authenticated;
+grant select on public.claude_semanas to authenticated;
+create or replace function public.claude_guardar_semana() returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.semana_pct is not null and new.semana_reinicia is not null then
+    insert into public.claude_semanas (user_id, workspace_id, semana_fim, semana_pct, lido_em)
+    values (new.user_id, new.workspace_id, date_trunc('hour', new.semana_reinicia + interval '30 minutes'), new.semana_pct, coalesce(new.uso_em, now()))
+    on conflict (user_id, workspace_id, semana_fim) do update
+      set semana_pct = greatest(public.claude_semanas.semana_pct, excluded.semana_pct), lido_em = excluded.lido_em;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.claude_guardar_semana() from public, anon, authenticated;
+create or replace trigger claude_saldo_semana after insert or update on public.claude_saldo for each row execute function public.claude_guardar_semana();

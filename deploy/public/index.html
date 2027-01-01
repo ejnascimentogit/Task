@@ -3387,13 +3387,15 @@ async function renderUsoClaude() {
   if (!souSolo() || !sb || !currentUser || !activeWorkspace) { wrap.style.display = 'none'; return; }
   try {
     const wsId = activeWorkspace.id;
-    const [usoRes, saldoRes, apiRes] = await Promise.all([
-      sb.from('claude_uso').select('conversa, tipo, data, tokens_total')
+    const [usoRes, saldoRes, apiRes, semRes] = await Promise.all([
+      sb.from('claude_uso').select('conversa, tipo, data, tokens_total, tokens_entrada, tokens_cache_gravado, tokens_cache_lido, tokens_saida, medido_em')
         .eq('user_id', currentUser.id).eq('workspace_id', wsId).order('data', { ascending: false }),
       sb.from('claude_saldo').select('*')
         .eq('user_id', currentUser.id).eq('workspace_id', wsId).limit(1),
       sb.from('assessor_uso').select('custo_estimado_usd, created_at').eq('user_id', currentUser.id)
         .order('created_at', { ascending: false }).limit(1000),
+      sb.from('claude_semanas').select('semana_fim, semana_pct').eq('user_id', currentUser.id).eq('workspace_id', wsId)
+        .order('semana_fim', { ascending: false }).limit(5),
     ]);
     const error = usoRes.error || saldoRes.error;
     const data = usoRes.data || [];
@@ -3447,7 +3449,7 @@ async function renderUsoClaude() {
         ${apiSaldo != null ? card(usd(apiSaldo), 'Saldo da API', sd.api_total_usd != null ? usd(sd.api_total_usd - apiSaldo) + ' usados de ' + usd(sd.api_total_usd) : 'usado pelos seus sistemas') : ''}
       </div>
       <div class="pizza-explicacao" style="margin:6px 0 14px;">${leituras.join(' · ')}.</div>`;
-    box.innerHTML = saldos + `
+    const blocoTokens = `
       <div class="ind-cards">
         ${card(formatarTokensClaude(ip.t), 'Tokens usados · Intelipulse', subLado(ip, parteIp), '#3B82F6')}
         ${card(formatarTokensClaude(pe.t), 'Tokens usados · Pessoal', subLado(pe, mensal - parteIp), '#14B8A6')}
@@ -3456,7 +3458,39 @@ async function renderUsoClaude() {
       <div style="margin-top:12px;height:10px;border-radius:6px;background:var(--border-light);overflow:hidden;display:flex;">
         <div style="height:100%;width:${ip.pct}%;background:#3B82F6;"></div><div style="height:100%;width:${total ? pe.pct : 0}%;background:#14B8A6;"></div>
       </div>
-      <div class="pizza-explicacao" style="margin-top:6px;">${doisLados ? `Divisão das conversas medidas: 🟦 Intelipulse ${ip.pct}% · 🟩 Pessoal ${pe.pct}%.` : 'Meça conversas da Intelipulse e pessoais para ver a divisão.'} Só entram as conversas medidas no mês; isto não é o limite do plano.</div>
+      <div class="pizza-explicacao" style="margin-top:6px;">${doisLados ? `Divisão das conversas medidas: 🟦 Intelipulse ${ip.pct}% · 🟩 Pessoal ${pe.pct}%.` : 'Meça conversas da Intelipulse e pessoais para ver a divisão.'} Só entram as conversas medidas no mês; isto não é o limite do plano.</div>`;
+    // Divisão da semana: o robô dá o total em %; o lado pessoal é estimado pelos tokens medidos; Intelipulse é a sobra.
+    const semanas = semRes.error ? [] : (semRes.data || []);
+    const porPct = sd && Number(sd.tokens_por_pct) > 0 ? Number(sd.tokens_por_pct) : null;
+    const custoSemana = mensal != null ? mensal * 12 / 52 : null;
+    const pesoTokens = c => Number(c.tokens_entrada || 0) + 2 * Number(c.tokens_cache_gravado || 0) + 0.1 * Number(c.tokens_cache_lido || 0) + 5 * Number(c.tokens_saida || 0);
+    const diaMes = d => new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    const dividir = s => {
+      const fim = new Date(s.semana_fim), ini = new Date(fim.getTime() - 7 * 864e5), tot = Number(s.semana_pct);
+      const l = data.filter(c => c.tipo === 'pessoal' && new Date(c.medido_em) >= ini && new Date(c.medido_em) < fim);
+      const p = Math.min(tot, l.reduce((a, c) => a + pesoTokens(c), 0) / porPct);
+      return { ini, fim, tot, p, i: tot - p, n: l.length, t: soma(l) };
+    };
+    const emReais = p => custoSemana == null ? '' : brl(custoSemana * p / 100) + ' · ';
+    let blocoUso = blocoTokens;
+    if (porPct && semanas.length) {
+      const [at, ...antes] = semanas.map(dividir);
+      const fechada = at.fim <= h;
+      blocoUso = `
+      <div class="pizza-explicacao" style="margin-bottom:8px;"><b>${fechada ? 'Última semana fechada' : 'Semana atual'}: ${diaMes(at.ini)} a ${diaMes(at.fim)}</b>${custoSemana == null ? '' : ' · a semana custa ' + brl(custoSemana) + ' da mensalidade'}</div>
+      <div class="ind-cards">
+        ${card('≈ ' + pctTxt(at.i), 'Intelipulse', emReais(at.i) + 'Desktop, Duet e trabalho em qualquer lugar', '#3B82F6')}
+        ${card('≈ ' + pctTxt(at.p), 'Pessoal', emReais(at.p) + formatarTokensClaude(at.t) + ' tokens · ' + plural(at.n), '#14B8A6')}
+      </div>
+      <div style="margin-top:12px;height:10px;border-radius:6px;background:var(--border-light);overflow:hidden;display:flex;">
+        <div style="height:100%;width:${Math.min(100, at.i)}%;background:#3B82F6;"></div><div style="height:100%;width:${Math.min(100, at.p)}%;background:#14B8A6;"></div>
+      </div>
+      <div class="pizza-explicacao" style="margin-top:6px;">🟦 Intelipulse · 🟩 Pessoal · o cinza é o que não foi usado. Valores estimados: o Pessoal vem das conversas medidas e a Intelipulse é todo o resto.</div>
+      ${antes.map(s => `<div style="display:flex;gap:12px;justify-content:space-between;padding:8px 0;border-top:1px solid var(--border-light);font-size:13px;">
+        <span>Semana de ${diaMes(s.ini)} a ${diaMes(s.fim)} <span style="color:var(--gray-text);">· Intelipulse ≈ ${pctTxt(s.i)} · Pessoal ≈ ${pctTxt(s.p)}</span></span>
+        <b style="white-space:nowrap;">${pctTxt(s.tot)} usado</b></div>`).join('')}`;
+    }
+    box.innerHTML = saldos + blocoUso + `
       ${doMes.slice(0, 5).map(c => `<div style="display:flex;gap:12px;justify-content:space-between;padding:8px 0;border-top:1px solid var(--border-light);font-size:13px;">
         <span>${escapeHtml(c.conversa)} <span style="color:var(--gray-text);">· ${c.tipo === 'intelipulse' ? 'Intelipulse' : 'Pessoal'} · ${String(c.data).split('-').reverse().slice(0, 2).join('/')}</span></span>
         <b style="white-space:nowrap;">${formatarTokensClaude(Number(c.tokens_total || 0))}</b></div>`).join('')}`;
