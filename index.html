@@ -3376,6 +3376,7 @@ async function renderUsoAssessor() {
   }
 }
 function formatarTokensClaude(n) {
+  if (n >= 1e9) return (n / 1e9).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' bi';
   if (n >= 1e6) return (n / 1e6).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' mi';
   if (n >= 1e4) return (n / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil';
   return n.toLocaleString('pt-BR');
@@ -3432,8 +3433,27 @@ async function renderUsoClaude() {
     const apiSaldo = sd && sd.api_saldo_usd != null ? Math.max(0, Number(sd.api_saldo_usd) - gastoApi) : null;
     const semanaVirou = sd && passou(sd.semana_reinicia);
     const pctTxt = v => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
+    const pesoTokens = c => Number(c.tokens_entrada || 0) + 2 * Number(c.tokens_cache_gravado || 0) + 0.1 * Number(c.tokens_cache_lido || 0) + 5 * Number(c.tokens_saida || 0);
+    const porPct = sd && Number(sd.tokens_por_pct) > 0 ? Number(sd.tokens_por_pct) : null;
+    const custoSemana = mensal != null ? mensal * 12 / 52 : null;
+    // Promoção do plano: no período, o uso conta dividido pelo fator.
+    const fatorPromo = d => sd && Number(sd.promo_fator) > 1 && new Date(d) >= new Date(sd.promo_de) && new Date(d) < new Date(sd.promo_ate) ? Number(sd.promo_fator) : 1;
+    // Tokens "de tela" para cada token ponderado, pela média das conversas medidas.
+    const pesoTotal = data.reduce((a, c) => a + pesoTokens(c), 0);
+    const tokensPorPct = porPct && pesoTotal ? porPct * soma(data) / pesoTotal : null;
+    // O que ainda dá para usar até a renovação: sobra desta semana + semanas inteiras que faltam. Semana passada não acumula.
+    let restoMes = null;
+    if (sd && custoSemana != null && sd.renova_dia && sd.semana_pct != null && sd.semana_reinicia && !semanaVirou) {
+      const fim = new Date(h.getFullYear(), h.getMonth() + (h.getDate() >= sd.renova_dia ? 1 : 0), sd.renova_dia);
+      const semanasDepois = Math.max(0, (fim - new Date(sd.semana_reinicia)) / (7 * 864e5));
+      const semanas = Math.min(52 / 12, Math.max(0, 100 - Number(sd.semana_pct)) / 100 + semanasDepois);
+      restoMes = { fim, depois: semanasDepois, brl: custoSemana * semanas, tokens: tokensPorPct ? tokensPorPct * 100 * semanas : null };
+    }
+    const aprox = (pct) => (custoSemana == null ? '' : ' · ≈ ' + brl(custoSemana * pct / 100)) + (tokensPorPct ? ' · ≈ ' + formatarTokensClaude(tokensPorPct * pct) + ' tokens' : '');
+    const cot = sd && sd.creditos_total_usd != null ? await obterCotacaoDolarAssessor().catch(() => null) : null;
+    if (!activeWorkspace || activeWorkspace.id !== wsId) return;
     const subSemana = !sd ? '' : semanaVirou ? 'a semana reiniciou; aguardando a leitura do robô'
-      : pctTxt(sd.semana_pct) + ' já usado' + (sd.semana_reinicia ? ' · reinicia ' + formatDataHora(sd.semana_reinicia) : '');
+      : pctTxt(sd.semana_pct) + ' já usado' + (restoMes && !restoMes.depois ? '' : aprox(Math.max(0, 100 - Number(sd.semana_pct))).replace(' · ≈', ' · restam ≈')) + (sd.semana_reinicia ? ' · reinicia ' + formatDataHora(sd.semana_reinicia) : '');
     const leituras = !sd ? [] : [
       sd.uso_em && 'Limite lido pelo robô em ' + formatDataHora(sd.uso_em)
         + (sd.sessao_pct != null && !passou(sd.sessao_reinicia) ? ' (sessão atual: ' + pctTxt(sd.sessao_pct) + ')' : ''),
@@ -3443,12 +3463,13 @@ async function renderUsoClaude() {
     const card = (num, lbl, sub, cor) => `<div class="ind-card"${cor ? ` style="border-color:${cor};"` : ''}><div class="num">${num}</div><div class="lbl">${lbl}</div><div class="sub">${sub}</div></div>`;
     const saldos = !sd ? '' : `
       <div class="ind-cards">
-        ${mensal != null ? card(brl(mensal), 'Mensalidade' + (sd.plano ? ' · plano ' + escapeHtml(sd.plano) : ''), sd.renova_dia ? 'renova todo dia ' + sd.renova_dia : '') : ''}
+        ${mensal != null ? card(brl(mensal), 'Mensalidade' + (sd.plano ? ' · plano ' + escapeHtml(sd.plano) : ''), (sd.renova_dia ? 'renova todo dia ' + sd.renova_dia : '') + (tokensPorPct ? ' · vale ≈ ' + formatarTokensClaude(tokensPorPct * 100 * 52 / 12) + ' de tokens por mês' : '')) : ''}
+        ${restoMes ? card(brl(restoMes.brl), 'Ainda resta no mês', (restoMes.tokens ? '≈ ' + formatarTokensClaude(restoMes.tokens) + ' tokens · ' : '') + 'até a renovação em ' + restoMes.fim.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })) : ''}
         ${sd.semana_pct != null ? card(semanaVirou ? '—' : pctTxt(Math.max(0, 100 - Number(sd.semana_pct))), 'Ainda resta na semana', subSemana) : ''}
-        ${sd.creditos_total_usd != null ? card(usd(sd.creditos_total_usd - sd.creditos_gasto_usd), 'Créditos que restam', usd(sd.creditos_gasto_usd) + ' usados de ' + usd(sd.creditos_total_usd)) : ''}
+        ${sd.creditos_total_usd != null ? card(usd(sd.creditos_total_usd - sd.creditos_gasto_usd), 'Créditos que restam', (cot ? '≈ ' + brl((sd.creditos_total_usd - sd.creditos_gasto_usd) * cot.valor) + ' · ' : '') + usd(sd.creditos_gasto_usd) + ' usados de ' + usd(sd.creditos_total_usd)) : ''}
         ${apiSaldo != null ? card(usd(apiSaldo), 'Saldo da API', sd.api_total_usd != null ? usd(sd.api_total_usd - apiSaldo) + ' usados de ' + usd(sd.api_total_usd) : 'usado pelos seus sistemas') : ''}
       </div>
-      <div class="pizza-explicacao" style="margin:6px 0 14px;">${leituras.join(' · ')}.</div>`;
+      <div class="pizza-explicacao" style="margin:6px 0 14px;">${leituras.join(' · ')}. Os tokens são estimativa; o plano só informa a porcentagem.${fatorPromo(h) > 1 ? '<br><b>🎁 Bônus grátis:</b> até ' + formatDataHora(sd.promo_ate) + ' o uso conta pela metade, então os tokens que restam rendem ' + fatorPromo(h) + ' vezes mais.' : ''}</div>`;
     const blocoTokens = `
       <div class="ind-cards">
         ${card(formatarTokensClaude(ip.t), 'Tokens usados · Intelipulse', subLado(ip, parteIp), '#3B82F6')}
@@ -3461,14 +3482,11 @@ async function renderUsoClaude() {
       <div class="pizza-explicacao" style="margin-top:6px;">${doisLados ? `Divisão das conversas medidas: 🟦 Intelipulse ${ip.pct}% · 🟩 Pessoal ${pe.pct}%.` : 'Meça conversas da Intelipulse e pessoais para ver a divisão.'} Só entram as conversas medidas no mês; isto não é o limite do plano.</div>`;
     // Divisão da semana: o robô dá o total em %; o lado pessoal é estimado pelos tokens medidos; Intelipulse é a sobra.
     const semanas = semRes.error ? [] : (semRes.data || []);
-    const porPct = sd && Number(sd.tokens_por_pct) > 0 ? Number(sd.tokens_por_pct) : null;
-    const custoSemana = mensal != null ? mensal * 12 / 52 : null;
-    const pesoTokens = c => Number(c.tokens_entrada || 0) + 2 * Number(c.tokens_cache_gravado || 0) + 0.1 * Number(c.tokens_cache_lido || 0) + 5 * Number(c.tokens_saida || 0);
     const diaMes = d => new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
     const dividir = s => {
       const fim = new Date(s.semana_fim), ini = new Date(fim.getTime() - 7 * 864e5), tot = Number(s.semana_pct);
       const l = data.filter(c => c.tipo === 'pessoal' && new Date(c.medido_em) >= ini && new Date(c.medido_em) < fim);
-      const p = Math.min(tot, l.reduce((a, c) => a + pesoTokens(c), 0) / porPct);
+      const p = Math.min(tot, l.reduce((a, c) => a + pesoTokens(c) / fatorPromo(c.medido_em), 0) / porPct);
       return { ini, fim, tot, p, i: tot - p, n: l.length, t: soma(l) };
     };
     const emReais = p => custoSemana == null ? '' : brl(custoSemana * p / 100) + ' · ';

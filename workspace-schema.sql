@@ -1933,3 +1933,5 @@ begin
 end $$;
 revoke execute on function public.claude_guardar_semana() from public, anon, authenticated;
 create or replace trigger claude_saldo_semana after insert or update on public.claude_saldo for each row execute function public.claude_guardar_semana();
+
+alter table public.claude_saldo add column if not exists promo_de timestamptz, add column if not exists promo_ate timestamptz, add column if not exists promo_fator numeric(4,2) check (promo_fator >= 1);
