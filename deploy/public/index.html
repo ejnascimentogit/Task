@@ -4125,19 +4125,30 @@ function iniciarAlertasWhatsapp() {
   waAlertaTimer = setInterval(() => { if (!document.hidden) carregarAlertasWhatsapp(); }, 5 * 60 * 1000);
 }
 function waNomeDaChave(e) { return e.chave === 'servidor' ? 'Servidor do WhatsApp' : 'Sessão de ' + (e.email || 'uma pessoa'); }
+// "Ciente": esconde aquele aviso neste navegador. A chave leva o início da queda, então uma queda nova avisa de novo.
+function waCientes() { try { return JSON.parse(localStorage.getItem('wa_cientes_' + currentUser.id)) || []; } catch (e) { return []; } }
+function waGravarCientes(l) { try { localStorage.setItem('wa_cientes_' + currentUser.id, JSON.stringify(l)); } catch (e) { /* sem armazenamento: o aviso volta na próxima abertura */ } }
+let waCientesSessao = [];
+function waCiente(chave) { waCientesSessao.push(chave); waGravarCientes([...new Set([...waCientes(), chave])]); renderAlertaWhatsapp(); }
 function renderAlertaWhatsapp() {
   const box = document.getElementById('alerta-whatsapp');
   if (!box) return;
   const linhas = [];
   if (waMinhaConta && waMinhaConta.status === 'desconectada' && waMinhaConta.consentimento_em && waMinhaConta.ultimo_erro)
-    linhas.push({ ruim: true, texto: '<b>Seu WhatsApp desconectou.</b> ' + escapeHtml(waMinhaConta.ultimo_erro) + ' As mensagens programadas esperam você reconectar.', botao: true });
+    linhas.push({ chave: 'minha', ruim: true, texto: '<b>Seu WhatsApp desconectou.</b> ' + escapeHtml(waMinhaConta.ultimo_erro) + ' As mensagens programadas esperam você reconectar.', botao: true });
   if (souMaster() && waSaude)
     (waSaude.estados || []).filter(e => !e.ok).forEach(e => {
       if (e.chave.startsWith('sessao:') && e.email === currentUser.email) return;   // a sua própria já aparece acima
-      linhas.push({ ruim: e.chave === 'servidor', texto: '<b>' + escapeHtml(waNomeDaChave(e)) + ':</b> ' + escapeHtml(e.detalhe || 'com problema') + ' (desde ' + formatDataHora(e.desde) + ')', botao: true });
+      linhas.push({ chave: e.chave + '|' + e.desde, ruim: e.chave === 'servidor', texto: '<b>' + escapeHtml(waNomeDaChave(e)) + ':</b> ' + escapeHtml(e.detalhe || 'com problema') + ' (desde ' + formatDataHora(e.desde) + ')', botao: true });
     });
-  box.style.display = linhas.length ? '' : 'none';
-  box.innerHTML = linhas.map(l => `<div class="wa-alerta ${l.ruim ? 'ruim' : ''}" role="alert" style="margin-bottom:8px;"><span>⚠️ ${l.texto}</span>${l.botao ? '<button class="btn btn-sm" onclick="setTab(\'whatsapp\')">Abrir WhatsApp</button>' : ''}</div>`).join('');
+  // Esquece o "ciente" do que já voltou ao normal (só quando a leitura veio), para a próxima queda aparecer.
+  const ativo = k => linhas.some(l => l.chave === k) || (k === 'minha' ? !waMinhaConta : !waSaude);
+  waCientesSessao = waCientesSessao.filter(ativo);
+  const guardados = waCientes(), cientes = guardados.filter(ativo);
+  if (cientes.length !== guardados.length) waGravarCientes(cientes);
+  const mostrar = linhas.filter(l => !cientes.includes(l.chave) && !waCientesSessao.includes(l.chave));
+  box.style.display = mostrar.length ? '' : 'none';
+  box.innerHTML = mostrar.map(l => `<div class="wa-alerta ${l.ruim ? 'ruim' : ''}" role="alert" style="margin-bottom:8px;"><span>⚠️ ${l.texto}</span>${l.botao ? '<button class="btn btn-sm" onclick="setTab(\'whatsapp\')">Abrir WhatsApp</button>' : ''}<button class="btn btn-sm" style="margin-left:0;" data-chave="${escapeHtml(l.chave)}" onclick="waCiente(this.dataset.chave)" title="Esconder este aviso. Só volta se cair de novo.">✔ Ciente</button></div>`).join('');
 }
 // ── Visão do servidor (só master): endereço, caminho da conexão, instâncias do WuzAPI e fila. Nunca mostra tokens. ──
 let waServidor = null;
